@@ -35,7 +35,7 @@ A framework for party games played together in one room: a **TV** shows the shar
 
 ## Run it locally
 
-Needs Node 22+.
+Needs **Node 22.12 or newer** (`node -v` to check). On Windows, install the LTS from https://nodejs.org or use `nvm-windows` (`nvm install 22 && nvm use 22`). npm refuses to install on older Node versions.
 
 ```sh
 npm install
