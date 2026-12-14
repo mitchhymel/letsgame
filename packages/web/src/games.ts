@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { GameScreenProps } from "@letsgame/core";
+import * as craterCritters from "@letsgame/crater-critters/ui";
 import * as dialedIn from "@letsgame/dialed-in/ui";
 
 export interface GameUI {
@@ -12,4 +13,5 @@ export interface GameUI {
 /** Screens for every game, keyed by game id. Must match the server's registry. */
 export const GAME_UIS: Record<string, GameUI> = {
   "dialed-in": dialedIn,
+  "crater-critters": craterCritters,
 };

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@letsgame/core": "*",
+    "@letsgame/crater-critters": "*",
     "@letsgame/dialed-in": "*",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
