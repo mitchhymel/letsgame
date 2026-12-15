@@ -1,3 +1,86 @@
 # letsgame
 
-Party games played on a shared TV with phones as controllers.
+A framework for party games played together in one room: a **TV** shows the shared screen, and every player uses their **phone** as a controller. The first game is **Dialed In**, a spectrum guessing game in the style of Wavelength.
+
+## How it fits together
+
+```
+  TV browser (/host)          phones (/)
+        \                       /
+         \   WebSocket /ws     /
+          v                   v
+      +-----------------------------+
+      |  Node server (Fly.io)       |
+      |  - rooms + 4-letter codes   |
+      |  - lobby, VIP, reconnects   |
+      |  - runs game logic          |
+      |  - serves the web app       |
+      +-----------------------------+
+```
+
+- **One server, one deploy.** The server is the source of truth for every room and game. It also serves the TV and phone pages, so the "GameHost" is just a browser in fullscreen on the TV (smart TV browser, PC, Chromecast tab, etc).
+- **The server is authoritative.** Phones and the TV only send *intents* (`lock my guess at 42`). The server validates them, updates state, and pushes each screen only what it is allowed to see. The clue giver's phone sees the target; nobody else's does.
+- **Games are plugins.** The framework owns rooms, joining, the lobby, VIP controls and reconnects. A game only implements its own rules and screens.
+- **Reconnects are built in.** Every TV and phone gets a token stored in `localStorage`. Refresh, lock your phone, lose Wi-Fi: you rejoin in the same seat. The host tab does the same, so reloading the TV keeps the room.
+- **In memory, one machine.** Rooms live in memory. That is plenty for a party game; if it ever needs more than one machine, add Redis or sticky routing by room code.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `packages/core` | Shared types: the `GameModule` interface and the WebSocket protocol. No runtime deps. |
+| `packages/server` | Node HTTP + WebSocket server. `rooms.ts` is the room/lobby logic (unit tested, no sockets). |
+| `packages/web` | Vite + React app. `/host` is the TV, `/` is the phone. Generic lobby UI lives here. |
+| `games/dialed-in` | The first game: `logic.ts` (server-only rules) and `ui.tsx` (TV and phone screens). |
+
+## Run it locally
+
+Needs **Node 22.12 or newer** (`node -v` to check). On Windows, install the LTS from https://nodejs.org or use `nvm-windows` (`nvm install 22 && nvm use 22`). npm refuses to install on older Node versions.
+
+```sh
+npm install
+npm run dev
+```
+
+This starts the server on `:8080` and the Vite dev server on `:5173` (it proxies `/ws` to the server).
+
+- **TV:** open `http://localhost:5173/host`.
+- **Phones:** the dev server listens on your LAN, so open `http://<your computer's LAN IP>:5173` on a phone on the same Wi-Fi and type the room code. Open the TV page via the LAN IP too, so its QR code points at the right address.
+- **No phones handy?** Open a few normal or incognito browser windows at `http://localhost:5173` (each window profile needs its own `localStorage`, so use separate profiles or incognito windows).
+
+Other scripts:
+
+```sh
+npm test           # unit tests (room manager + game rules)
+npm run typecheck  # tsc over every package
+npm run build      # builds web/dist and server/dist
+npm start          # serves the built app on :8080
+```
+
+## Deploy to Fly.io
+
+```sh
+fly launch --no-deploy   # pick an app name; keep the existing fly.toml
+fly deploy --ha=false    # one machine, since rooms are in memory
+```
+
+Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine always running and health-checks `/healthz`.
+
+## Writing a new game
+
+1. Create `games/<your-game>/` with a `package.json` like `games/dialed-in/package.json`.
+2. Write `src/logic.ts` exporting `defineGame({...})` from `@letsgame/core`:
+   - `meta`: id, name, description, min/max players
+   - `setup(ctx)`: initial state
+   - `handleAction(state, actor, action, ctx)`: mutate state; `throw new GameError("...")` to reject. Validate everything; actions come off the network.
+   - `hostView(state, ctx)` and `playerView(state, playerId, ctx)`: what each screen sees. Never put another player's secret in a `playerView`.
+   - Optional hooks: `onPlayerJoin`, `onPlayerLeave`, `onConnectionChange`.
+3. Write `src/ui.tsx` exporting `HostScreen` and `PlayerScreen` React components. Each gets `{ view, room, sendAction }`.
+4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, and add an `--alias` for its logic entry to the server's `build` script.
+5. Add tests next to the logic (see `games/dialed-in/src/logic.test.ts`).
+
+## Dialed In rules
+
+Each round one player is the clue giver. Their phone shows two opposites (say *Underrated* and *Overrated*) and a secret spot on a dial between them. They type a one-line clue. Everyone else turns the dial on their phone to where they think the spot is and locks in. When everyone is in, the TV reveals the target and every guess.
+
+Within 3 of the target scores 4, within 8 scores 3, within 14 scores 2. The clue giver scores the average of the guessers. Everyone takes a turn as clue giver (twice in groups of 4 or fewer), then the TV shows final scores. The clue giver can swap their card once per round, and the host or VIP can force a reveal or skip a turn if someone wanders off.
