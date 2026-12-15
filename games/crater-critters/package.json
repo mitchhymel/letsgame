@@ -1,0 +1,19 @@
+{
+  "name": "@letsgame/crater-critters",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./logic": "./src/logic.ts",
+    "./ui": "./src/ui.tsx"
+  },
+  "dependencies": {
+    "@letsgame/core": "*"
+  },
+  "peerDependencies": {
+    "react": "*"
+  },
+  "devDependencies": {
+    "react": "^19.3.1"
+  }
+}

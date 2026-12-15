@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/index.js --packages=external --alias:@letsgame/core=../core/src/index.ts --alias:@letsgame/dialed-in/logic=../../games/dialed-in/src/logic.ts"
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/index.js --packages=external --alias:@letsgame/core=../core/src/index.ts --alias:@letsgame/dialed-in/logic=../../games/dialed-in/src/logic.ts --alias:@letsgame/crater-critters/logic=../../games/crater-critters/src/logic.ts"
   },
   "dependencies": {
     "@letsgame/core": "*",
+    "@letsgame/crater-critters": "*",
     "@letsgame/dialed-in": "*",
     "ws": "^8.23.2"
   }

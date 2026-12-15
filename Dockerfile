@@ -6,6 +6,7 @@ COPY packages/core/package.json packages/core/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY games/dialed-in/package.json games/dialed-in/
+COPY games/crater-critters/package.json games/crater-critters/
 RUN npm ci
 COPY . .
 RUN npm run build

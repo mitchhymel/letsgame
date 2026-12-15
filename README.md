@@ -1,6 +1,6 @@
 # letsgame
 
-A framework for party games played together in one room: a **TV** shows the shared screen, and every player uses their **phone** as a controller. The first game is **Dialed In**, a spectrum guessing game in the style of Wavelength.
+A framework for party games played together in one room: a **TV** shows the shared screen, and every player uses their **phone** as a controller. Games so far: **Dialed In**, a spectrum guessing game in the style of Wavelength, and **Crater Critters**, a turn-based artillery game.
 
 ## How it fits together
 
@@ -32,6 +32,7 @@ A framework for party games played together in one room: a **TV** shows the shar
 | `packages/server` | Node HTTP + WebSocket server. `rooms.ts` is the room/lobby logic (unit tested, no sockets). |
 | `packages/web` | Vite + React app. `/host` is the TV, `/` is the phone. Generic lobby UI lives here. |
 | `games/dialed-in` | The first game: `logic.ts` (server-only rules) and `ui.tsx` (TV and phone screens). |
+| `games/crater-critters` | Turn-based artillery: `world.ts` (terrain + weapons, shared), `sim.ts` (server physics), `logic.ts` (rules), `render.ts` + `ui.tsx` (TV canvas and phone controls). |
 
 ## Run it locally
 
@@ -76,7 +77,7 @@ Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine a
    - `hostView(state, ctx)` and `playerView(state, playerId, ctx)`: what each screen sees. Never put another player's secret in a `playerView`.
    - Optional hooks: `onPlayerJoin`, `onPlayerLeave`, `onConnectionChange`.
 3. Write `src/ui.tsx` exporting `HostScreen` and `PlayerScreen` React components. Each gets `{ view, room, sendAction }`.
-4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, and add an `--alias` for its logic entry to the server's `build` script.
+4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, add an `--alias` for its logic entry to the server's `build` script, and add a `COPY` line for its `package.json` to the `Dockerfile`.
 5. Add tests next to the logic (see `games/dialed-in/src/logic.test.ts`).
 
 ## Dialed In rules
@@ -84,3 +85,17 @@ Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine a
 Each round one player is the clue giver. Their phone shows two opposites (say *Underrated* and *Overrated*) and a secret spot on a dial between them. They type a one-line clue. Everyone else turns the dial on their phone to where they think the spot is and locks in. When everyone is in, the TV reveals the target and every guess.
 
 Within 3 of the target scores 4, within 8 scores 3, within 14 scores 2. The clue giver scores the average of the guessers. Everyone takes a turn as clue giver (twice in groups of 4 or fewer), then the TV shows final scores. The clue giver can swap their card once per round, and the host or VIP can force a reveal or skip a turn if someone wanders off.
+
+## Crater Critters rules
+
+Every player commands a squad of critters (3 each with 2-3 players, 2 each with 4-8) on a hilly island in the sea. Turns go round the table, and each turn uses your next living critter.
+
+On your turn your phone is the controller, and you have 40 seconds:
+
+- **Walk** (hold) and **Hop** to reposition. Steps are limited per turn.
+- **Pick a weapon:** Rocket (blows up on impact, pushed by the wind), Grenade (bounces, 3 second fuse), Cluster Bomb (bursts into five bomblets, 2 per game) or Dynamite (short lob, huge blast, 1 per game).
+- **Aim** by dragging on the aim pad: the direction is where the shot goes, the distance from the centre is the power. The TV shows your aim live. Then hit **FIRE!**
+
+Explosions blow craters in the ground, damage and fling critters, and anything that falls in the sea is out. After eight laps the tide starts rising every turn. The last squad standing wins. The host or VIP can skip a turn if someone wanders off.
+
+How it works: the server simulates each shot start to finish the moment it is fired (fixed-step physics in `sim.ts`) and sends the TV a short recording of it (paths, explosions, damage) to play back. The terrain is never sent: both sides rebuild it from a seed plus the list of craters. The server has no timers, so the TV tells it when the turn clock runs out and the server checks the time itself.
