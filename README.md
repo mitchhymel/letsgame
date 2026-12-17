@@ -60,12 +60,33 @@ npm start          # serves the built app on :8080
 
 ## Deploy to Fly.io
 
+The `Dockerfile` builds the web app and the server bundle, then ships a small Node image that serves both on port 8080. Try it locally with:
+
+```sh
+docker build -t letsgame .
+docker run --rm -p 8080:8080 letsgame   # then open http://localhost:8080/host
+```
+
+First deploy, from your machine (needs [flyctl](https://fly.io/docs/flyctl/install/)):
+
 ```sh
 fly launch --no-deploy   # pick an app name; keep the existing fly.toml
 fly deploy --ha=false    # one machine, since rooms are in memory
 ```
 
 Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine always running and health-checks `/healthz`.
+
+### Deploy on every push to main
+
+`.github/workflows/deploy.yml` runs `flyctl deploy` whenever `main` changes (or from the Actions tab). To turn it on:
+
+```sh
+fly tokens create deploy   # copy the token it prints
+```
+
+Add it as a repository secret named `FLY_API_TOKEN` (GitHub: Settings > Secrets and variables > Actions). `.github/workflows/ci.yml` runs typecheck, tests, the build and a Docker smoke test on every pull request.
+
+Note: a deploy restarts the server, which ends any rooms in progress.
 
 ## Writing a new game
 
@@ -77,7 +98,7 @@ Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine a
    - `hostView(state, ctx)` and `playerView(state, playerId, ctx)`: what each screen sees. Never put another player's secret in a `playerView`.
    - Optional hooks: `onPlayerJoin`, `onPlayerLeave`, `onConnectionChange`.
 3. Write `src/ui.tsx` exporting `HostScreen` and `PlayerScreen` React components. Each gets `{ view, room, sendAction }`.
-4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, add an `--alias` for its logic entry to the server's `build` script, and add a `COPY` line for its `package.json` to the `Dockerfile`.
+4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, and add an `--alias` for its logic entry to the server's `build` script. The `Dockerfile` picks up new games on its own.
 5. Add tests next to the logic (see `games/dialed-in/src/logic.test.ts`).
 
 ## Dialed In rules
