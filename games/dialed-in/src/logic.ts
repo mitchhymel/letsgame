@@ -16,7 +16,9 @@ import { DECKS, deckById, type Spectrum } from "./prompts.js";
  *
  * Before starting, the host or VIP picks a deck of spectrums for the room.
  * In the lobby, players can add their own spectrums, which join whichever
- * deck is picked. They are kept for the
+ * deck is picked. Only the person who added one sees its words; everyone else
+ * (and the TV) just sees how many each player added, so they're a surprise
+ * when drawn. They are kept for the
  * rest of the room's life and come up more often than the built-in ones. No
  * spectrum repeats within a room until every one has been played.
  */
@@ -104,7 +106,12 @@ export type DialLobbyAction =
   | { type: "selectDeck"; deckId: string };
 
 export interface DialLobbyView {
-  custom: { id: string; left: string; right: string; byName: string; canRemove: boolean }[];
+  /** The viewer's own custom spectrums. Nobody else gets to see the words. */
+  mine: { id: string; left: string; right: string }[];
+  /** How many custom spectrums everyone has added, the viewer's own included. */
+  customCount: number;
+  /** How many each other player has added (everyone, on the TV), so the words stay a surprise. */
+  byPlayer: { name: string; count: number }[];
   /** Every deck the room can pick from. */
   decks: { id: string; name: string; count: number }[];
   /** The room's current deck. */
@@ -483,8 +490,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
       case "removeSpectrum": {
         const target = data.custom.find((s) => s.id === action.id);
         if (!target) return;
-        const allowed = actor.kind === "host" || actor.isVip || actor.playerId === target.byId;
-        if (!allowed) throw new GameError("Only the person who added it, the VIP or the host can remove it");
+        if (actor.kind !== "player" || actor.playerId !== target.byId) throw new GameError("Only the person who added it can remove it");
         data.custom = data.custom.filter((s) => s !== target);
         return;
       }
@@ -501,17 +507,21 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
 
   lobbyView(ctx, viewer: Viewer): DialLobbyView {
     const data = roomData(ctx);
-    const canRemoveAll = viewer.role === "host" || viewer.isVip;
+    const custom = data.custom ?? [];
+    const meId = viewer.role === "player" ? viewer.playerId : undefined;
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const s of custom) {
+      if (s.byId === meId) continue;
+      const entry = counts.get(s.byId) ?? { name: s.byName, count: 0 };
+      entry.count++;
+      counts.set(s.byId, entry);
+    }
     const deck = deckById(data.deckId);
-    const poolKeys = new Set([...deck.spectrums, ...(data.custom ?? [])].map(keyOf));
+    const poolKeys = new Set([...deck.spectrums, ...custom].map(keyOf));
     return {
-      custom: (data.custom ?? []).map((s) => ({
-        id: s.id,
-        left: s.left,
-        right: s.right,
-        byName: s.byName,
-        canRemove: canRemoveAll || (viewer.role === "player" && viewer.playerId === s.byId),
-      })),
+      mine: custom.filter((s) => s.byId === meId).map(({ id, left, right }) => ({ id, left, right })),
+      customCount: custom.length,
+      byPlayer: [...counts.values()],
       decks: DECKS.map((d) => ({ id: d.id, name: d.name, count: d.spectrums.length })),
       deckId: deck.id,
       canPickDeck: viewer.role === "host" || viewer.isVip,

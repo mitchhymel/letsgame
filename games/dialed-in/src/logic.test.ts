@@ -175,15 +175,26 @@ describe("Dialed In (co-op)", () => {
     expect(() => lobby({ type: "addSpectrum", left: "a", right: "b" }, host)).toThrow(/phone/);
 
     const view = (viewer: Parameters<NonNullable<typeof game.lobbyView>>[1]) => game.lobbyView!(ctx, viewer) as DialLobbyView;
-    expect(view({ role: "player", playerId: "p1", isVip: false }).custom).toEqual([
-      { id: "1", left: "Soggy", right: "Crispy", byName: "Bob", canRemove: true },
-    ]);
-    expect(view({ role: "player", playerId: "p2", isVip: false }).custom[0]!.canRemove).toBe(false);
-    expect(view({ role: "host" }).custom[0]!.canRemove).toBe(true);
+    lobby({ type: "addSpectrum", left: "Wobbly", right: "Sturdy" }, as("p2"));
+    lobby({ type: "addSpectrum", left: "Fizzy", right: "Flat" }, as("p2"));
+
+    // Only the person who added a spectrum sees its words; everyone else sees counts.
+    const bob = view({ role: "player", playerId: "p1", isVip: false });
+    expect(bob.mine).toEqual([{ id: "1", left: "Soggy", right: "Crispy" }]);
+    expect(bob.customCount).toBe(3);
+    expect(bob.byPlayer).toEqual([{ name: "Cat", count: 2 }]);
+    const ann = view({ role: "player", playerId: "p0", isVip: true });
+    expect(ann.mine).toEqual([]);
+    expect(ann.byPlayer).toEqual([{ name: "Bob", count: 1 }, { name: "Cat", count: 2 }]);
+    const tv = view({ role: "host" });
+    expect(tv.mine).toEqual([]);
+    expect(tv.customCount).toBe(3);
+    expect(JSON.stringify([ann, tv])).not.toMatch(/Soggy|Crispy|Wobbly|Sturdy|Fizzy|Flat/);
 
     expect(() => lobby({ type: "removeSpectrum", id: "1" }, as("p2"))).toThrow(/Only the person/);
-    lobby({ type: "removeSpectrum", id: "1" }, as("p0", true));
-    expect(view({ role: "host" }).custom).toEqual([]);
+    expect(() => lobby({ type: "removeSpectrum", id: "1" }, host)).toThrow(/Only the person/);
+    lobby({ type: "removeSpectrum", id: "1" }, as("p1"));
+    expect(view({ role: "host" }).customCount).toBe(2);
   });
 
   it("favours custom spectrums and never repeats one until the deck runs out, across games", () => {
