@@ -1,10 +1,9 @@
 name: Deploy to Fly.io
 
-# Deploys main to Fly.io. Needs a FLY_API_TOKEN repository secret
-# (create one with `fly tokens create deploy`).
+# Deploys to Fly.io when run by hand from the Actions tab (Run workflow).
+# It does not run on pushes; CI (ci.yml) does that.
+# Needs a FLY_API_TOKEN repository secret (create one with `fly tokens create deploy`).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
