@@ -26,7 +26,6 @@ const OFFICIAL: Spectrum[] = [
   { left: "Hard subject", right: "Easy subject" },
   { left: "Famous", right: "Unknown" },
   { left: "Easy to use", right: "Difficult to use" },
-  { left: "Wired", right: "Normal" },
   { left: "Clean", right: "Dirty" },
   { left: "Requires skill", right: "Requires luck" },
   { left: "Flavorful", right: "Flavorless" },
