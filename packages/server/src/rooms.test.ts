@@ -13,6 +13,11 @@ const counter = defineGame<{ n: number; secret: string }, { type: "add" }, { n: 
   },
   hostView: (s) => ({ n: s.n }),
   playerView: (s, id, ctx) => (id === ctx.vipId ? { n: s.n, secret: s.secret } : { n: s.n }),
+  handleLobbyAction(_actor, action, ctx) {
+    if ((action as { type?: string })?.type !== "note") throw new GameError("bad lobby action");
+    ctx.roomData.notes = ((ctx.roomData.notes as number) ?? 0) + 1;
+  },
+  lobbyView: (ctx, viewer) => ({ notes: (ctx.roomData.notes as number) ?? 0, tv: viewer.role === "host" }),
 });
 
 class FakeConn implements Connection {
@@ -133,5 +138,26 @@ describe("RoomManager", () => {
     mgr.handle(c, null as never);
     mgr.handle(c, { type: "game:action", action: 1 });
     expect(c.messages.every((m) => m.type === "error")).toBe(true);
+  });
+
+  it("runs lobby actions for the selected game and keeps its room data across games", () => {
+    const { mgr, host, join } = setup();
+    const a = join("Ann");
+    join("Bob");
+    mgr.handle(a, { type: "lobby:gameAction", gameId: "counter", action: { type: "note" } });
+    expect(host.last("room")!.room.lobby).toEqual({ gameId: "counter", view: { notes: 1, tv: true } });
+    expect(a.last("room")!.room.lobby).toEqual({ gameId: "counter", view: { notes: 1, tv: false } });
+
+    mgr.handle(a, { type: "lobby:gameAction", gameId: "other", action: { type: "note" } });
+    expect(a.last("error")!.message).toMatch(/isn't selected/);
+
+    mgr.handle(host, { type: "lobby:start" });
+    expect(host.last("room")!.room.lobby).toBeNull();
+    mgr.handle(a, { type: "lobby:gameAction", gameId: "counter", action: { type: "note" } });
+    expect(a.last("error")!.message).toMatch(/already started/);
+
+    mgr.handle(host, { type: "room:backToLobby" });
+    mgr.handle(a, { type: "lobby:gameAction", gameId: "counter", action: { type: "note" } });
+    expect(host.last("room")!.room.lobby!.view).toMatchObject({ notes: 2 });
   });
 });

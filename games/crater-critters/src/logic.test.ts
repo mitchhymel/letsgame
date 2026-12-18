@@ -13,6 +13,7 @@ function ctxFor(names: string[]) {
     vipId: players[0]?.id ?? null,
     random: () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646,
     now: () => time,
+    roomData: {},
     advance(ms: number) {
       time += ms;
     },

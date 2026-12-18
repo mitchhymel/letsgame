@@ -45,6 +45,8 @@ export class Room {
   phase: "lobby" | "playing" = "lobby";
   selectedGameId: string | null;
   game: RunningGame | null = null;
+  /** Each game's GameContext.roomData, keyed by game id. Lives as long as the room. */
+  readonly gameData = new Map<string, Record<string, unknown>>();
   lastActivity: number;
 
   constructor(
@@ -70,8 +72,11 @@ export class Room {
     return this.hostConn !== null || this.playerList.some((p) => p.conn !== null);
   }
 
-  context(): GameContext {
+  context(gameId = this.game?.module.meta.id ?? this.selectedGameId ?? ""): GameContext {
+    let roomData = this.gameData.get(gameId);
+    if (!roomData) this.gameData.set(gameId, (roomData = {}));
     return {
+      roomData,
       players: this.playerList.map(({ id, name, connected, joinedAt }) => ({ id, name, connected, joinedAt })),
       vipId: this.vipId,
       random: this.random,
@@ -90,6 +95,11 @@ export class Room {
           : this.game.module.playerView(this.game.state, viewer.playerId, ctx);
       game = { id: this.game.module.meta.id, view };
     }
+    let lobby: RoomSnapshot["lobby"] = null;
+    const selected = this.games.find((g) => g.meta.id === this.selectedGameId);
+    if (this.phase === "lobby" && selected?.lobbyView) {
+      lobby = { gameId: selected.meta.id, view: selected.lobbyView(this.context(selected.meta.id), viewer) };
+    }
     return {
       code: this.code,
       phase: this.phase,
@@ -99,6 +109,7 @@ export class Room {
       selectedGameId: this.selectedGameId,
       you: viewer,
       game,
+      lobby,
     };
   }
 
@@ -210,8 +221,15 @@ export class RoomManager {
         const count = room.players.size;
         if (count < module.meta.minPlayers) throw new RoomError(`${module.meta.name} needs at least ${module.meta.minPlayers} players`);
         if (count > module.meta.maxPlayers) throw new RoomError(`${module.meta.name} allows at most ${module.meta.maxPlayers} players`);
-        room.game = { module, state: module.setup(room.context()) };
+        room.game = { module, state: module.setup(room.context(module.meta.id)) };
         room.phase = "playing";
+        return room.broadcast();
+      }
+      case "lobby:gameAction": {
+        if (room.phase !== "lobby") throw new RoomError("The game has already started");
+        const module = this.games.find((g) => g.meta.id === room.selectedGameId);
+        if (!module?.handleLobbyAction || msg.gameId !== module.meta.id) throw new RoomError("That game isn't selected");
+        module.handleLobbyAction(actor, msg.action, room.context(module.meta.id));
         return room.broadcast();
       }
       case "lobby:kick": {

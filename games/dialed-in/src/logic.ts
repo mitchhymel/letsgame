@@ -1,30 +1,65 @@
-import { GameError, defineGame, type Actor, type GameContext, type Player } from "@letsgame/core";
+import { GameError, defineGame, type Actor, type GameContext, type Player, type Viewer } from "@letsgame/core";
 import { SPECTRUMS, type Spectrum } from "./prompts.js";
 
 /**
- * Dialed In: a spectrum guessing game.
+ * Dialed In: a cooperative spectrum guessing game.
  *
- * Each round one player is the clue giver. They see a secret target on a dial
- * between two opposites (e.g. Cold ... Hot) and type a one-line clue. Everyone
- * else turns their own dial to where they think the target is. Closer guesses
- * score more, and the clue giver earns the average of the guessers' points.
+ * The whole room is one team. Each card, one player is the clue giver: they see
+ * a secret target on a dial between two opposites (e.g. Cold ... Hot) and type
+ * a one-line clue. Everyone else shares ONE needle: any guesser can move it,
+ * every phone and the TV show it live, and the card is revealed once every
+ * guesser has locked in on the same spot. Moving the needle clears all locks,
+ * so the team has to agree.
+ *
+ * The game starts with 7 cards. A bullseye scores 3 and adds a bonus card.
+ * At the end the team's total is given a rating.
+ *
+ * In the lobby, players can add their own spectrums. They are kept for the
+ * rest of the room's life and come up more often than the built-in ones. No
+ * spectrum repeats within a room until every one has been played.
  */
 
 export const DIAL_MAX = 100;
+export const STARTING_CARDS = 7;
 /** Scoring bands: distance from target -> points. Checked in order. */
 export const BANDS = [
-  { within: 3, points: 4 },
-  { within: 8, points: 3 },
-  { within: 14, points: 2 },
+  { within: 3, points: 3, bonusCard: true },
+  { within: 8, points: 3, bonusCard: false },
+  { within: 14, points: 2, bonusCard: false },
 ] as const;
 export const MAX_CLUE_LENGTH = 60;
 const REROLLS_PER_ROUND = 1;
+export const MAX_SIDE_LENGTH = 24;
+export const MAX_CUSTOM_SPECTRUMS = 100;
+/** A custom spectrum is this many times likelier to be drawn than a built-in one. */
+export const CUSTOM_WEIGHT = 3;
+
+/** End-of-game team ratings, from the lowest score up. */
+export const RATINGS = [
+  { min: 0, title: "Are you sure it's plugged in?" },
+  { min: 4, title: "Try turning it off and back on again" },
+  { min: 7, title: "Blow into the bottom of the device" },
+  { min: 10, title: "Not bad! Not great, but not bad" },
+  { min: 13, title: "So close" },
+  { min: 16, title: "You won!" },
+  { min: 19, title: "You're on the same... wavelength" },
+  { min: 22, title: "Galaxy brain" },
+  { min: 25, title: "Insane / Head exploding" },
+] as const;
+
+export function ratingFor(score: number): string {
+  let title: string = RATINGS[0].title;
+  for (const r of RATINGS) if (score >= r.min) title = r.title;
+  return title;
+}
 
 export type Phase = "clue" | "guess" | "reveal" | "final";
 
 export interface DialState {
   phase: Phase;
+  /** 1-based card number. */
   round: number;
+  /** STARTING_CARDS plus one per bullseye. */
   totalRounds: number;
   /** Clue-giver rotation. */
   order: string[];
@@ -33,26 +68,50 @@ export interface DialState {
   target: number;
   clue: string | null;
   rerollsLeft: number;
-  guesses: Record<string, number>;
-  scores: Record<string, number>;
-  roundPoints: Record<string, number>;
-  usedSpectrums: number[];
+  /** The one shared needle. */
+  needle: number;
+  /** Guessers who agree with the current needle. Cleared whenever it moves. */
+  locked: string[];
+  /** Team total. */
+  score: number;
+  /** Set at the reveal. */
+  roundPoints: number | null;
+  bullseye: boolean;
+  bullseyes: number;
+}
+
+export interface CustomSpectrum extends Spectrum {
+  id: string;
+  byId: string;
+  byName: string;
+}
+
+/** Kept in ctx.roomData, so it outlives a single game. */
+interface DialRoomData {
+  custom?: CustomSpectrum[];
+  /** Keys of spectrums already played in this room. */
+  used?: string[];
+  nextId?: number;
+}
+
+export type DialLobbyAction = { type: "addSpectrum"; left: string; right: string } | { type: "removeSpectrum"; id: string };
+
+export interface DialLobbyView {
+  custom: { id: string; left: string; right: string; byName: string; canRemove: boolean }[];
+  builtInCount: number;
+  /** How many of the whole pool have been played since the last reshuffle. */
+  usedCount: number;
 }
 
 export type DialAction =
   | { type: "clue"; clue: string }
   | { type: "reroll" }
+  | { type: "move"; value: number }
   | { type: "lock"; value: number }
   | { type: "unlock" }
   | { type: "reveal" }
   | { type: "next" }
   | { type: "skip" };
-
-export interface ScoreRow {
-  playerId: string;
-  name: string;
-  score: number;
-}
 
 export interface DialHostView {
   phase: Phase;
@@ -63,10 +122,14 @@ export interface DialHostView {
   clueGiver: { id: string; name: string };
   /** Only once revealed. */
   target: number | null;
-  /** Who still owes a guess, and who has locked in. Values only once revealed. */
-  guessers: { playerId: string; name: string; locked: boolean; value: number | null; points: number | null }[];
-  clueGiverPoints: number | null;
-  scores: ScoreRow[];
+  needle: number;
+  guessers: { playerId: string; name: string; locked: boolean }[];
+  score: number;
+  roundPoints: number | null;
+  bullseye: boolean;
+  bullseyes: number;
+  /** Only at the end. */
+  rating: string | null;
 }
 
 export interface DialPlayerView {
@@ -80,16 +143,24 @@ export interface DialPlayerView {
   /** The clue giver always sees it; everyone sees it after the reveal. */
   target: number | null;
   rerollsLeft: number;
-  myGuess: number | null;
-  myRoundPoints: number | null;
+  needle: number;
+  iLocked: boolean;
   lockedCount: number;
   guesserCount: number;
-  scores: ScoreRow[];
+  score: number;
+  roundPoints: number | null;
+  bullseye: boolean;
+  rating: string | null;
+}
+
+export function scoreFor(guess: number, target: number): { points: number; bonusCard: boolean } {
+  const d = Math.abs(guess - target);
+  const band = BANDS.find((b) => d <= b.within);
+  return { points: band?.points ?? 0, bonusCard: band?.bonusCard ?? false };
 }
 
 export function pointsFor(guess: number, target: number): number {
-  const d = Math.abs(guess - target);
-  return BANDS.find((b) => d <= b.within)?.points ?? 0;
+  return scoreFor(guess, target).points;
 }
 
 function shuffle<T>(items: T[], random: () => number): T[] {
@@ -101,15 +172,43 @@ function shuffle<T>(items: T[], random: () => number): T[] {
   return a;
 }
 
-function pickSpectrum(state: Pick<DialState, "usedSpectrums">, random: () => number): Spectrum {
-  let unused = SPECTRUMS.map((_, i) => i).filter((i) => !state.usedSpectrums.includes(i));
+function roomData(ctx: GameContext): DialRoomData {
+  return ctx.roomData as DialRoomData;
+}
+
+const keyOf = (sp: Spectrum) => `${sp.left.toLowerCase()}|${sp.right.toLowerCase()}`;
+
+/**
+ * Draw a spectrum nobody in this room has played yet, weighted towards the
+ * custom ones. Once the whole pool is used up it starts over.
+ */
+function pickSpectrum(ctx: GameContext): Spectrum {
+  const data = roomData(ctx);
+  data.used ??= [];
+  const pool: { spectrum: Spectrum; weight: number }[] = [
+    ...SPECTRUMS.map((spectrum) => ({ spectrum, weight: 1 })),
+    ...(data.custom ?? []).map(({ left, right }) => ({ spectrum: { left, right }, weight: CUSTOM_WEIGHT })),
+  ];
+  let unused = pool.filter((p) => !data.used!.includes(keyOf(p.spectrum)));
   if (unused.length === 0) {
-    state.usedSpectrums = [];
-    unused = SPECTRUMS.map((_, i) => i);
+    data.used = [];
+    unused = pool;
   }
-  const idx = unused[Math.floor(random() * unused.length)]!;
-  state.usedSpectrums.push(idx);
-  return SPECTRUMS[idx]!;
+  let roll = ctx.random() * unused.reduce((sum, p) => sum + p.weight, 0);
+  let pick = unused[unused.length - 1]!;
+  for (const p of unused) {
+    roll -= p.weight;
+    if (roll < 0) {
+      pick = p;
+      break;
+    }
+  }
+  data.used.push(keyOf(pick.spectrum));
+  return pick.spectrum;
+}
+
+function cleanSide(v: unknown): string {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, MAX_SIDE_LENGTH) : "";
 }
 
 /** Keep targets off the very edges so there is always room either side. */
@@ -133,12 +232,14 @@ function startRound(state: DialState, ctx: GameContext): void {
   }
   state.phase = "clue";
   state.clueGiverId = giver;
-  state.spectrum = pickSpectrum(state, ctx.random);
+  state.spectrum = pickSpectrum(ctx);
   state.target = pickTarget(ctx.random);
   state.clue = null;
   state.rerollsLeft = REROLLS_PER_ROUND;
-  state.guesses = {};
-  state.roundPoints = {};
+  state.needle = DIAL_MAX / 2;
+  state.locked = [];
+  state.roundPoints = null;
+  state.bullseye = false;
 }
 
 function guessers(state: DialState, ctx: GameContext): readonly Player[] {
@@ -147,30 +248,25 @@ function guessers(state: DialState, ctx: GameContext): readonly Player[] {
 
 /**
  * Reveal once every connected guesser has locked in. A phone that is offline
- * when the last guess arrives is not waited for; a phone that drops mid-round
+ * when the last lock arrives is not waited for; a phone that drops mid-round
  * (often just a refresh) does not trigger a reveal by itself. The host or VIP
  * can always force the reveal.
  */
 function revealIfEveryoneLocked(state: DialState, ctx: GameContext): void {
   if (state.phase !== "guess") return;
-  const waiting = guessers(state, ctx).filter((p) => p.connected && state.guesses[p.id] === undefined);
-  const anyLocked = Object.keys(state.guesses).length > 0;
-  if (waiting.length === 0 && anyLocked) reveal(state, ctx);
+  const waiting = guessers(state, ctx).filter((p) => p.connected && !state.locked.includes(p.id));
+  if (waiting.length === 0 && state.locked.length > 0) reveal(state);
 }
 
-function reveal(state: DialState, ctx: GameContext): void {
-  const points: Record<string, number> = {};
-  const earned: number[] = [];
-  for (const p of guessers(state, ctx)) {
-    const g = state.guesses[p.id];
-    if (g === undefined) continue;
-    const pts = pointsFor(g, state.target);
-    points[p.id] = pts;
-    earned.push(pts);
-  }
-  points[state.clueGiverId] = earned.length ? Math.round(earned.reduce((a, b) => a + b, 0) / earned.length) : 0;
-  for (const [id, pts] of Object.entries(points)) state.scores[id] = (state.scores[id] ?? 0) + pts;
+function reveal(state: DialState): void {
+  const { points, bonusCard } = scoreFor(state.needle, state.target);
+  state.score += points;
   state.roundPoints = points;
+  state.bullseye = bonusCard;
+  if (bonusCard) {
+    state.bullseyes += 1;
+    state.totalRounds += 1;
+  }
   state.phase = "reveal";
 }
 
@@ -181,12 +277,6 @@ function advance(state: DialState, ctx: GameContext): void {
   }
   state.round += 1;
   startRound(state, ctx);
-}
-
-function scoreRows(state: DialState, ctx: GameContext): ScoreRow[] {
-  return ctx.players
-    .map((p) => ({ playerId: p.id, name: p.name, score: state.scores[p.id] ?? 0 }))
-    .sort((a, b) => b.score - a.score);
 }
 
 function nameOf(ctx: GameContext, id: string): string {
@@ -206,7 +296,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
   meta: {
     id: "dialed-in",
     name: "Dialed In",
-    description: "One player sees a secret spot between two opposites and gives a clue. Everyone else dials in their guess.",
+    description: "Play as one team. One player sees a secret spot between two opposites and gives a clue; everyone else agrees on one shared guess.",
     minPlayers: 2,
     maxPlayers: 16,
   },
@@ -216,22 +306,22 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
       ctx.players.map((p) => p.id),
       ctx.random,
     );
-    // Small groups go around twice so everyone gets a couple of turns.
-    const laps = order.length <= 4 ? 2 : 1;
     const state: DialState = {
       phase: "clue",
       round: 1,
-      totalRounds: order.length * laps,
+      totalRounds: STARTING_CARDS,
       order,
       clueGiverId: order[0]!,
       spectrum: SPECTRUMS[0]!,
       target: 50,
       clue: null,
       rerollsLeft: REROLLS_PER_ROUND,
-      guesses: {},
-      scores: Object.fromEntries(order.map((id) => [id, 0])),
-      roundPoints: {},
-      usedSpectrums: [],
+      needle: DIAL_MAX / 2,
+      locked: [],
+      score: 0,
+      roundPoints: null,
+      bullseye: false,
+      bullseyes: 0,
     };
     startRound(state, ctx);
     return state;
@@ -241,6 +331,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
     if (!action || typeof action !== "object") throw new GameError("Bad action");
     const playerId = actor.kind === "player" ? actor.playerId : null;
     const isGiver = playerId === state.clueGiverId;
+    const isGuesser = !!playerId && !isGiver && ctx.players.some((p) => p.id === playerId);
 
     switch (action.type) {
       case "clue": {
@@ -256,26 +347,37 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
         if (state.phase !== "clue" || !isGiver) throw new GameError("You can't swap the card now");
         if (state.rerollsLeft <= 0) throw new GameError("No swaps left this round");
         state.rerollsLeft -= 1;
-        state.spectrum = pickSpectrum(state, ctx.random);
+        state.spectrum = pickSpectrum(ctx);
         state.target = pickTarget(ctx.random);
+        return;
+      }
+      case "move": {
+        const value = requireNumber(action.value);
+        // Drags still in flight after the reveal are dropped quietly.
+        if (state.phase !== "guess" || !isGuesser) return;
+        if (value === state.needle) return;
+        state.needle = value;
+        state.locked = [];
         return;
       }
       case "lock": {
         if (state.phase !== "guess") throw new GameError("It's not time to guess");
-        if (!playerId || isGiver) throw new GameError("Only guessers can lock in");
-        state.guesses[playerId] = requireNumber(action.value);
+        if (!isGuesser) throw new GameError("Only guessers can lock in");
+        // Someone else may have moved the needle since this phone last saw it.
+        if (requireNumber(action.value) !== state.needle) throw new GameError("The needle just moved. Check it and lock in again.");
+        if (!state.locked.includes(playerId!)) state.locked.push(playerId!);
         revealIfEveryoneLocked(state, ctx);
         return;
       }
       case "unlock": {
         if (state.phase !== "guess" || !playerId) throw new GameError("Too late to change");
-        delete state.guesses[playerId];
+        state.locked = state.locked.filter((id) => id !== playerId);
         return;
       }
       case "reveal": {
         requireController(actor);
         if (state.phase !== "guess") throw new GameError("Nothing to reveal yet");
-        reveal(state, ctx);
+        reveal(state);
         return;
       }
       case "next": {
@@ -285,7 +387,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
         return;
       }
       case "skip": {
-        // Escape hatch when the clue giver wandered off.
+        // Escape hatch when the clue giver wandered off. The card is used up.
         requireController(actor);
         if (state.phase !== "clue" && state.phase !== "guess") throw new GameError("Nothing to skip");
         advance(state, ctx);
@@ -306,18 +408,13 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
       clue: state.clue,
       clueGiver: { id: state.clueGiverId, name: nameOf(ctx, state.clueGiverId) },
       target: revealed ? state.target : null,
-      guessers: guessers(state, ctx).map((p) => {
-        const g = state.guesses[p.id];
-        return {
-          playerId: p.id,
-          name: p.name,
-          locked: g !== undefined,
-          value: revealed && g !== undefined ? g : null,
-          points: revealed ? (state.roundPoints[p.id] ?? null) : null,
-        };
-      }),
-      clueGiverPoints: revealed ? (state.roundPoints[state.clueGiverId] ?? 0) : null,
-      scores: scoreRows(state, ctx),
+      needle: state.needle,
+      guessers: guessers(state, ctx).map((p) => ({ playerId: p.id, name: p.name, locked: state.locked.includes(p.id) })),
+      score: state.score,
+      roundPoints: state.roundPoints,
+      bullseye: state.bullseye,
+      bullseyes: state.bullseyes,
+      rating: state.phase === "final" ? ratingFor(state.score) : null,
     };
   },
 
@@ -336,21 +433,75 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
       clueGiverName: nameOf(ctx, state.clueGiverId),
       target: isGiver || revealed ? state.target : null,
       rerollsLeft: isGiver ? state.rerollsLeft : 0,
-      myGuess: state.guesses[playerId] ?? null,
-      myRoundPoints: revealed ? (state.roundPoints[playerId] ?? null) : null,
-      lockedCount: gs.filter((p) => state.guesses[p.id] !== undefined).length,
+      needle: state.needle,
+      iLocked: state.locked.includes(playerId),
+      lockedCount: gs.filter((p) => state.locked.includes(p.id)).length,
       guesserCount: gs.length,
-      scores: scoreRows(state, ctx),
+      score: state.score,
+      roundPoints: state.roundPoints,
+      bullseye: state.bullseye,
+      rating: state.phase === "final" ? ratingFor(state.score) : null,
+    };
+  },
+
+  handleLobbyAction(actor, raw, ctx) {
+    const action = raw as DialLobbyAction;
+    if (!action || typeof action !== "object") throw new GameError("Bad action");
+    const data = roomData(ctx);
+    data.custom ??= [];
+    switch (action.type) {
+      case "addSpectrum": {
+        if (actor.kind !== "player") throw new GameError("Add spectrums from a phone");
+        const left = cleanSide(action.left);
+        const right = cleanSide(action.right);
+        if (!left || !right) throw new GameError("Fill in both ends");
+        if (left.toLowerCase() === right.toLowerCase()) throw new GameError("The two ends need to be different");
+        if (data.custom.length >= MAX_CUSTOM_SPECTRUMS) throw new GameError("That's plenty of custom spectrums!");
+        const spectrum = { left, right };
+        const key = keyOf(spectrum);
+        if (SPECTRUMS.some((s) => keyOf(s) === key) || data.custom.some((s) => keyOf(s) === key)) {
+          throw new GameError("That one's already in the deck");
+        }
+        data.nextId = (data.nextId ?? 0) + 1;
+        data.custom.push({ ...spectrum, id: String(data.nextId), byId: actor.playerId, byName: nameOf(ctx, actor.playerId) });
+        return;
+      }
+      case "removeSpectrum": {
+        const target = data.custom.find((s) => s.id === action.id);
+        if (!target) return;
+        const allowed = actor.kind === "host" || actor.isVip || actor.playerId === target.byId;
+        if (!allowed) throw new GameError("Only the person who added it, the VIP or the host can remove it");
+        data.custom = data.custom.filter((s) => s !== target);
+        return;
+      }
+      default:
+        throw new GameError("Unknown action");
+    }
+  },
+
+  lobbyView(ctx, viewer: Viewer): DialLobbyView {
+    const data = roomData(ctx);
+    const canRemoveAll = viewer.role === "host" || viewer.isVip;
+    const poolKeys = new Set([...SPECTRUMS, ...(data.custom ?? [])].map(keyOf));
+    return {
+      custom: (data.custom ?? []).map((s) => ({
+        id: s.id,
+        left: s.left,
+        right: s.right,
+        byName: s.byName,
+        canRemove: canRemoveAll || (viewer.role === "player" && viewer.playerId === s.byId),
+      })),
+      builtInCount: SPECTRUMS.length,
+      usedCount: (data.used ?? []).filter((k) => poolKeys.has(k)).length,
     };
   },
 
   onPlayerJoin(state, player) {
-    state.scores[player.id] ??= 0;
     if (!state.order.includes(player.id)) state.order.push(player.id);
   },
 
   onPlayerLeave(state, player, ctx) {
-    delete state.guesses[player.id];
+    state.locked = state.locked.filter((id) => id !== player.id);
     state.order = state.order.filter((id) => id !== player.id);
     if (state.order.length === 0) {
       state.phase = "final";
@@ -362,4 +513,5 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
     }
     revealIfEveryoneLocked(state, ctx);
   },
+
 });

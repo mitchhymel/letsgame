@@ -18,7 +18,7 @@ export interface Needle {
   label?: string;
 }
 
-const ZONE_COLORS = ["#ff5d8f", "#ffcc4d", "#4dd4ff"]; // 4 pts, 3 pts, 2 pts
+const ZONE_COLORS = ["#ff5d8f", "#ffcc4d", "#4dd4ff"]; // bullseye, 3 pts, 2 pts
 
 function point(value: number, r = R): [number, number] {
   const theta = Math.PI * (1 - value / DIAL_MAX);
@@ -89,7 +89,7 @@ export function Dial(props: {
             const [x, y] = point(props.target!, R - 18);
             return band.within === BANDS[0].within ? (
               <text key="pts" x={x} y={y} textAnchor="middle" className="zone-label">
-                {BANDS[0].points}
+                ★
               </text>
             ) : null;
           })}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Actor, GameContext, Player } from "@letsgame/core";
-import game, { pointsFor, type DialState } from "./logic";
+import game, { pointsFor, ratingFor, scoreFor, STARTING_CARDS, type DialLobbyView, type DialState } from "./logic";
+import { SPECTRUMS } from "./prompts";
 
 function ctxFor(names: string[]): GameContext & { players: Player[] } {
   let seed = 42;
@@ -11,6 +12,7 @@ function ctxFor(names: string[]): GameContext & { players: Player[] } {
     // Deterministic PRNG so tests are stable.
     random: () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646,
     now: () => 0,
+    roomData: {},
   };
 }
 
@@ -21,19 +23,38 @@ function others(state: DialState, ctx: GameContext) {
   return ctx.players.filter((p) => p.id !== state.clueGiverId).map((p) => p.id);
 }
 
-describe("Dialed In", () => {
-  it("scores by distance from the target", () => {
-    expect(pointsFor(50, 50)).toBe(4);
-    expect(pointsFor(53, 50)).toBe(4);
-    expect(pointsFor(58, 50)).toBe(3);
+/** Give a clue, set the shared needle, and have every guesser lock in. */
+function playCard(s: DialState, ctx: GameContext, value: number) {
+  game.handleAction(s, as(s.clueGiverId), { type: "clue", clue: "hmm" }, ctx);
+  const gs = others(s, ctx);
+  game.handleAction(s, as(gs[0]!), { type: "move", value }, ctx);
+  for (const id of gs) game.handleAction(s, as(id), { type: "lock", value: s.needle }, ctx);
+}
+
+describe("Dialed In (co-op)", () => {
+  it("scores by distance from the target; bullseye scores 3 and earns a bonus card", () => {
+    expect(scoreFor(50, 50)).toEqual({ points: 3, bonusCard: true });
+    expect(scoreFor(53, 50)).toEqual({ points: 3, bonusCard: true });
+    expect(scoreFor(58, 50)).toEqual({ points: 3, bonusCard: false });
     expect(pointsFor(36, 50)).toBe(2);
     expect(pointsFor(30, 50)).toBe(0);
   });
 
-  it("plays a full round: clue, guesses, auto reveal, scoring", () => {
+  it("rates the final team score", () => {
+    expect(ratingFor(0)).toBe("Are you sure it's plugged in?");
+    expect(ratingFor(3)).toBe("Are you sure it's plugged in?");
+    expect(ratingFor(4)).toBe("Try turning it off and back on again");
+    expect(ratingFor(12)).toBe("Not bad! Not great, but not bad");
+    expect(ratingFor(16)).toBe("You won!");
+    expect(ratingFor(24)).toBe("Galaxy brain");
+    expect(ratingFor(25)).toBe("Insane / Head exploding");
+    expect(ratingFor(40)).toBe("Insane / Head exploding");
+  });
+
+  it("shares one needle that every guesser must agree on", () => {
     const ctx = ctxFor(["Ann", "Bob", "Cat"]);
     const s = game.setup(ctx);
-    expect(s.totalRounds).toBe(6); // small group plays two laps
+    expect(s.totalRounds).toBe(STARTING_CARDS);
     const giver = s.clueGiverId;
     const [g1, g2] = others(s, ctx) as [string, string];
 
@@ -47,38 +68,73 @@ describe("Dialed In", () => {
     expect(s.phase).toBe("guess");
     expect(s.clue).toBe("lukewarm tea");
 
-    game.handleAction(s, as(g1), { type: "lock", value: s.target }, ctx);
-    expect(s.phase).toBe("guess");
-    // Locked guesses stay hidden from the TV until the reveal.
-    expect(game.hostView(s, ctx).guessers.find((g) => g.playerId === g1)).toMatchObject({ locked: true, value: null });
+    // Any guesser moves the needle; everyone sees the same value.
+    game.handleAction(s, as(g1), { type: "move", value: 20 }, ctx);
+    expect(game.hostView(s, ctx).needle).toBe(20);
+    expect(game.playerView(s, g2, ctx).needle).toBe(20);
+    // The clue giver can't touch it.
+    game.handleAction(s, as(giver), { type: "move", value: 90 }, ctx);
+    expect(s.needle).toBe(20);
 
-    game.handleAction(s, as(g2), { type: "lock", value: s.target > 50 ? 0 : 100 }, ctx);
+    game.handleAction(s, as(g1), { type: "lock", value: 20 }, ctx);
+    expect(game.playerView(s, g1, ctx).iLocked).toBe(true);
+    expect(s.phase).toBe("guess");
+
+    // Moving it unlocks everyone.
+    game.handleAction(s, as(g2), { type: "move", value: s.target }, ctx);
+    expect(s.locked).toEqual([]);
+    // A lock for a stale value is refused.
+    expect(() => game.handleAction(s, as(g1), { type: "lock", value: 20 }, ctx)).toThrow(/needle just moved/);
+
+    game.handleAction(s, as(g1), { type: "lock", value: s.target }, ctx);
+    game.handleAction(s, as(g2), { type: "lock", value: s.target }, ctx);
     expect(s.phase).toBe("reveal");
-    expect(s.scores[g1]).toBe(4);
-    expect(s.scores[g2]).toBe(0);
-    expect(s.scores[giver]).toBe(2); // average of 4 and 0
+    expect(s.score).toBe(3);
+    expect(s.bullseye).toBe(true);
+    expect(s.totalRounds).toBe(STARTING_CARDS + 1);
     expect(game.hostView(s, ctx).target).toBe(s.target);
+
+    // Late drags after the reveal are ignored without an error.
+    game.handleAction(s, as(g1), { type: "move", value: 0 }, ctx);
+    expect(s.needle).toBe(s.target);
 
     expect(() => game.handleAction(s, as(g1), { type: "next" }, ctx)).toThrow(/host or VIP/);
     game.handleAction(s, host, { type: "next" }, ctx);
     expect(s.round).toBe(2);
     expect(s.phase).toBe("clue");
     expect(s.clueGiverId).not.toBe(giver);
+    expect(s.needle).toBe(50);
   });
 
-  it("everyone gives a clue and the game ends with final scores", () => {
-    const ctx = ctxFor(["Ann", "Bob", "Cat", "Dan", "Eve"]);
+  it("plays 7 cards with a rotating clue giver and ends with a rating", () => {
+    const ctx = ctxFor(["Ann", "Bob", "Cat"]);
     const s = game.setup(ctx);
-    expect(s.totalRounds).toBe(5);
-    const givers = new Set<string>();
+    const givers: string[] = [];
     while (s.phase !== "final") {
-      givers.add(s.clueGiverId);
-      game.handleAction(s, as(s.clueGiverId), { type: "clue", clue: "hmm" }, ctx);
-      for (const id of others(s, ctx)) game.handleAction(s, as(id), { type: "lock", value: 50 }, ctx);
+      givers.push(s.clueGiverId);
+      // Always miss, so no bonus cards.
+      playCard(s, ctx, s.target > 50 ? 0 : 100);
       game.handleAction(s, host, { type: "next" }, ctx);
     }
-    expect(givers.size).toBe(5);
-    expect(game.hostView(s, ctx).scores).toHaveLength(5);
+    expect(givers).toHaveLength(7);
+    expect(new Set(givers).size).toBe(3);
+    for (let i = 1; i < givers.length; i++) expect(givers[i]).not.toBe(givers[i - 1]);
+    expect(game.hostView(s, ctx)).toMatchObject({ score: 0, rating: "Are you sure it's plugged in?" });
+  });
+
+  it("keeps adding cards while the team hits bullseyes", () => {
+    const ctx = ctxFor(["Ann", "Bob"]);
+    const s = game.setup(ctx);
+    let cards = 0;
+    while (s.phase !== "final") {
+      cards++;
+      // Bullseye on the first 3 cards, then a 2-pointer.
+      playCard(s, ctx, cards <= 3 ? s.target : s.target + (s.target > 50 ? -12 : 12));
+      game.handleAction(s, host, { type: "next" }, ctx);
+    }
+    expect(cards).toBe(10);
+    expect(s.score).toBe(3 * 3 + 7 * 2);
+    expect(game.playerView(s, "p0", ctx).rating).toBe("Galaxy brain");
   });
 
   it("does not wait for offline guessers, and skips a departed clue giver", () => {
@@ -87,7 +143,7 @@ describe("Dialed In", () => {
     game.handleAction(s, as(s.clueGiverId), { type: "clue", clue: "hmm" }, ctx);
     const [g1, g2] = others(s, ctx) as [string, string];
     ctx.players.find((p) => p.id === g2)!.connected = false;
-    game.handleAction(s, as(g1), { type: "lock", value: 10 }, ctx);
+    game.handleAction(s, as(g1), { type: "lock", value: s.needle }, ctx);
     expect(s.phase).toBe("reveal");
 
     game.handleAction(s, host, { type: "next" }, ctx);
@@ -105,6 +161,49 @@ describe("Dialed In", () => {
     expect(() => game.handleAction(s, as("p0"), { type: "nope" } as never, ctx)).toThrow(/Unknown/);
     game.handleAction(s, as(s.clueGiverId), { type: "clue", clue: "hi" }, ctx);
     const g = others(s, ctx)[0]!;
-    expect(() => game.handleAction(s, as(g), { type: "lock", value: "50" as never }, ctx)).toThrow(/Bad dial/);
+    expect(() => game.handleAction(s, as(g), { type: "move", value: "50" as never }, ctx)).toThrow(/Bad dial/);
+    expect(() => game.handleAction(s, as("stranger"), { type: "lock", value: s.needle }, ctx)).toThrow(/Only guessers/);
+  });
+
+  it("adds custom spectrums in the lobby, kept in room data", () => {
+    const ctx = ctxFor(["Ann", "Bob", "Cat"]);
+    const lobby = (a: unknown, who: Actor = as("p1")) => game.handleLobbyAction!(who, a, ctx);
+    lobby({ type: "addSpectrum", left: "  Soggy ", right: "Crispy" });
+    expect(() => lobby({ type: "addSpectrum", left: "soggy", right: "CRISPY" })).toThrow(/already/);
+    expect(() => lobby({ type: "addSpectrum", left: "Cold", right: "Hot" })).toThrow(/already/);
+    expect(() => lobby({ type: "addSpectrum", left: "", right: "x" })).toThrow(/both/);
+    expect(() => lobby({ type: "addSpectrum", left: "a", right: "b" }, host)).toThrow(/phone/);
+
+    const view = (viewer: Parameters<NonNullable<typeof game.lobbyView>>[1]) => game.lobbyView!(ctx, viewer) as DialLobbyView;
+    expect(view({ role: "player", playerId: "p1", isVip: false }).custom).toEqual([
+      { id: "1", left: "Soggy", right: "Crispy", byName: "Bob", canRemove: true },
+    ]);
+    expect(view({ role: "player", playerId: "p2", isVip: false }).custom[0]!.canRemove).toBe(false);
+    expect(view({ role: "host" }).custom[0]!.canRemove).toBe(true);
+
+    expect(() => lobby({ type: "removeSpectrum", id: "1" }, as("p2"))).toThrow(/Only the person/);
+    lobby({ type: "removeSpectrum", id: "1" }, as("p0", true));
+    expect(view({ role: "host" }).custom).toEqual([]);
+  });
+
+  it("favours custom spectrums and never repeats one until the deck runs out, across games", () => {
+    const ctx = ctxFor(["Ann", "Bob"]);
+    for (let i = 0; i < 5; i++) game.handleLobbyAction!(as("p0"), { type: "addSpectrum", left: `L${i}`, right: `R${i}` }, ctx);
+    const deckSize = SPECTRUMS.length + 5;
+    const seen: string[] = [];
+    // Play several games in the same room (same roomData).
+    while (seen.length < deckSize) {
+      const s = game.setup(ctx);
+      seen.push(`${s.spectrum.left}|${s.spectrum.right}`);
+      while (s.phase !== "final") {
+        game.handleAction(s, host, { type: "skip" }, ctx);
+        if ((s.phase as string) !== "final") seen.push(`${s.spectrum.left}|${s.spectrum.right}`);
+      }
+    }
+    const firstDeck = seen.slice(0, deckSize);
+    expect(new Set(firstDeck).size).toBe(deckSize);
+    // Custom ones (weight 3) should mostly come up early.
+    const customPositions = firstDeck.map((k, i) => (k.startsWith("L") ? i : -1)).filter((i) => i >= 0);
+    expect(customPositions.reduce((a, b) => a + b, 0) / customPositions.length).toBeLessThan(deckSize / 2);
   });
 });

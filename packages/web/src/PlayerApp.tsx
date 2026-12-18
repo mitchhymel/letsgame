@@ -162,9 +162,18 @@ function PhoneLobby({ room, send }: { room: RoomSnapshot; send: ReturnType<typeo
       ) : (
         <p className="muted">Waiting for the VIP to start{selected ? ` ${selected.name}` : ""}...</p>
       )}
+      <GameLobbyPanel room={room} send={send} />
       <button className="ghost small leave" onClick={() => send({ type: "player:leave" })}>
         Leave room
       </button>
     </div>
   );
+}
+
+/** The selected game's own lobby setup, if it has one. */
+function GameLobbyPanel({ room, send }: { room: RoomSnapshot; send: ReturnType<typeof useServerConnection>["send"] }) {
+  const Panel = room.lobby ? GAME_UIS[room.lobby.gameId]?.LobbyPanel : undefined;
+  if (!room.lobby || !Panel) return null;
+  const gameId = room.lobby.gameId;
+  return <Panel view={room.lobby.view} room={room} sendAction={(action) => send({ type: "lobby:gameAction", gameId, action })} />;
 }

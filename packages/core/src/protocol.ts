@@ -10,6 +10,8 @@ export type ClientMessage =
   | { type: "lobby:select"; gameId: string }
   | { type: "lobby:start" }
   | { type: "lobby:kick"; playerId: string }
+  /** A lobby setup action for the selected game (see GameModule.handleLobbyAction). */
+  | { type: "lobby:gameAction"; gameId: string; action: unknown }
   | { type: "room:backToLobby" }
   | { type: "room:restart" }
   | { type: "game:action"; action: unknown };
@@ -45,6 +47,8 @@ export interface RoomSnapshot {
   you: Viewer;
   /** The game's hostView or playerView for you, while a game is running. */
   game: { id: string; view: unknown } | null;
+  /** The selected game's lobbyView for you, in the lobby, if it has one. */
+  lobby: { gameId: string; view: unknown } | null;
 }
 
 export const MAX_PLAYERS_PER_ROOM = 16;

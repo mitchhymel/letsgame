@@ -88,6 +88,7 @@ function HostLobby({ room, send }: { room: RoomSnapshot; send: ReturnType<typeof
         <p className="muted">Room code</p>
         <p className="room-code">{room.code}</p>
         {qr && <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} />}
+        <GameLobbyPanel room={room} send={send} />
       </section>
 
       <section className="lobby-side">
@@ -131,4 +132,12 @@ function HostLobby({ room, send }: { room: RoomSnapshot; send: ReturnType<typeof
       </section>
     </div>
   );
+}
+
+/** The selected game's own lobby setup, if it has one. */
+function GameLobbyPanel({ room, send }: { room: RoomSnapshot; send: ReturnType<typeof useServerConnection>["send"] }) {
+  const Panel = room.lobby ? GAME_UIS[room.lobby.gameId]?.LobbyPanel : undefined;
+  if (!room.lobby || !Panel) return null;
+  const gameId = room.lobby.gameId;
+  return <Panel view={room.lobby.view} room={room} sendAction={(action) => send({ type: "lobby:gameAction", gameId, action })} />;
 }

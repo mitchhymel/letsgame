@@ -9,3 +9,10 @@ export interface GameScreenProps<View, Action = unknown> {
   room: RoomSnapshot;
   sendAction(action: Action): void;
 }
+
+/** Props for a game's optional lobby panel, shown before the game starts. */
+export interface LobbyPanelProps<View, Action = unknown> {
+  view: View;
+  room: RoomSnapshot;
+  sendAction(action: Action): void;
+}

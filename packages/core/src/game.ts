@@ -1,3 +1,5 @@
+import type { Viewer } from "./protocol.js";
+
 /**
  * The contract every game implements. The framework owns rooms, players,
  * joining, reconnects and the lobby; a game only owns its own state.
@@ -29,6 +31,13 @@ export interface GameContext {
   vipId: string | null;
   random(): number;
   now(): number;
+  /**
+   * This game's own data for this room. It starts as {} and survives
+   * restarts and trips back to the lobby, so it suits things like custom
+   * content or "don't repeat what we've already seen". It goes when the room
+   * closes. Mutate it in place; it never reaches clients directly.
+   */
+  roomData: Record<string, unknown>;
 }
 
 /** Who sent an action: the TV, or one of the players' phones. */
@@ -61,6 +70,14 @@ export interface GameModule<State = unknown, Action = unknown, HostView = unknow
   onPlayerLeave?(state: State, player: Player, ctx: GameContext): void;
   /** A player's phone disconnected or reconnected. */
   onConnectionChange?(state: State, player: Player, ctx: GameContext): void;
+  /**
+   * Optional lobby setup for this game, such as adding custom content before
+   * the game starts. Runs while the room is in the lobby with this game
+   * selected. Store what you need in ctx.roomData; throw GameError to reject.
+   */
+  handleLobbyAction?(actor: Actor, action: unknown, ctx: GameContext): void;
+  /** What the lobby shows for this game, per viewer (TV or a phone). */
+  lobbyView?(ctx: GameContext, viewer: Viewer): unknown;
 }
 
 /** Helper so game files get type inference without repeating generics. */
