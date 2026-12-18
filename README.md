@@ -76,15 +76,15 @@ fly deploy --ha=false    # one machine, since rooms are in memory
 
 Then open `https://<app>.fly.dev/host` on the TV. `fly.toml` keeps one machine always running and health-checks `/healthz`.
 
-### Deploy on every push to main
+### Deploy from GitHub Actions
 
-`.github/workflows/deploy.yml` runs `flyctl deploy` whenever `main` changes (or from the Actions tab). To turn it on:
+`.github/workflows/deploy.yml` runs `flyctl deploy` when you start it by hand (Actions > Deploy to Fly.io > Run workflow, or `gh workflow run deploy.yml`). It does not run on pushes, so merging to main never restarts the server by itself. To set it up:
 
 ```sh
 fly tokens create deploy   # copy the token it prints
 ```
 
-Add it as a repository secret named `FLY_API_TOKEN` (GitHub: Settings > Secrets and variables > Actions). `.github/workflows/ci.yml` runs typecheck, tests, the build and a Docker smoke test on every pull request.
+Add it as a repository secret named `FLY_API_TOKEN` (GitHub: Settings > Secrets and variables > Actions). `.github/workflows/ci.yml` runs typecheck, tests, the build and a Docker smoke test on every pull request and every push to main.
 
 Note: a deploy restarts the server, which ends any rooms in progress.
 
