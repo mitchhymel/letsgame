@@ -348,7 +348,8 @@ export function LobbyPanel({ view, room, sendAction }: LobbyPanelProps<DialLobby
   const isTv = room.you.role === "host";
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
-  const total = view.builtInCount + view.custom.length;
+  const total = view.builtInCount + view.customCount;
+  const othersCount = view.byPlayer.reduce((n, p) => n + p.count, 0);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -360,11 +361,11 @@ export function LobbyPanel({ view, room, sendAction }: LobbyPanelProps<DialLobby
 
   return (
     <section className={`di-lobby ${isTv ? "tv" : ""}`}>
-      <h2>Custom spectrums ({view.custom.length})</h2>
+      <h2>Custom spectrums ({view.customCount})</h2>
       <p className="muted small">
         {isTv
-          ? `Add your own from your phone. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`
-          : `Add your own pair of opposites. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`}{" "}
+          ? `Add your own from your phone. They're secret until drawn, stay for this room and come up ${CUSTOM_WEIGHT}x as often.`
+          : `Add your own pair of opposites. Only you can see yours. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`}{" "}
         {view.usedCount > 0 && `${view.usedCount} of ${total} played so far; no repeats until they've all come up.`}
       </p>
       {!isTv && (
@@ -376,21 +377,25 @@ export function LobbyPanel({ view, room, sendAction }: LobbyPanelProps<DialLobby
           </button>
         </form>
       )}
-      {view.custom.length > 0 && (
+      {view.mine.length > 0 && (
         <ul className="di-custom-list">
-          {view.custom.map((c) => (
+          {view.mine.map((c) => (
             <li key={c.id}>
               <span>
-                <b>{c.left}</b> ↔ <b>{c.right}</b> <small className="muted">by {c.byName}</small>
+                <b>{c.left}</b> ↔ <b>{c.right}</b>
               </span>
-              {c.canRemove && (
-                <button className="icon" title="Remove" onClick={() => sendAction({ type: "removeSpectrum", id: c.id })}>
-                  ×
-                </button>
-              )}
+              <button className="icon" title="Remove" onClick={() => sendAction({ type: "removeSpectrum", id: c.id })}>
+                ×
+              </button>
             </li>
           ))}
         </ul>
+      )}
+      {view.byPlayer.length > 0 && (
+        <p className="di-custom-others muted small">
+          {isTv ? "" : `+${othersCount} secret from others: `}
+          {view.byPlayer.map((p) => `${p.name} ${p.count}`).join(" · ")}
+        </p>
       )}
     </section>
   );
