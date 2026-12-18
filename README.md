@@ -97,15 +97,21 @@ Note: a deploy restarts the server, which ends any rooms in progress.
    - `handleAction(state, actor, action, ctx)`: mutate state; `throw new GameError("...")` to reject. Validate everything; actions come off the network.
    - `hostView(state, ctx)` and `playerView(state, playerId, ctx)`: what each screen sees. Never put another player's secret in a `playerView`.
    - Optional hooks: `onPlayerJoin`, `onPlayerLeave`, `onConnectionChange`.
+   - `ctx.roomData` is the game's own data for the room. It survives restarts and trips back to the lobby, so use it for anything that should outlive one game.
+   - Optional lobby setup: `handleLobbyAction(actor, action, ctx)` and `lobbyView(ctx, viewer)`, shown by a `LobbyPanel` component exported from `ui.tsx`.
 3. Write `src/ui.tsx` exporting `HostScreen` and `PlayerScreen` React components. Each gets `{ view, room, sendAction }`.
 4. Register it in `packages/server/src/games.ts` and `packages/web/src/games.ts`, and add an `--alias` for its logic entry to the server's `build` script. The `Dockerfile` picks up new games on its own.
 5. Add tests next to the logic (see `games/dialed-in/src/logic.test.ts`).
 
 ## Dialed In rules
 
-Each round one player is the clue giver. Their phone shows two opposites (say *Underrated* and *Overrated*) and a secret spot on a dial between them. They type a one-line clue. Everyone else turns the dial on their phone to where they think the spot is and locks in. When everyone is in, the TV reveals the target and every guess.
+The whole room plays as one team, in the style of Wavelength's co-op mode. The game starts with 7 cards, and the clue giver rotates around the room. The clue giver's phone shows two opposites (say *Underrated* and *Overrated*) and a secret spot on a dial between them, and they type a one-line clue.
 
-Within 3 of the target scores 4, within 8 scores 3, within 14 scores 2. The clue giver scores the average of the guessers. Everyone takes a turn as clue giver (twice in groups of 4 or fewer), then the TV shows final scores. The clue giver can swap their card once per round, and the host or VIP can force a reveal or skip a turn if someone wanders off.
+Everyone else shares a single needle. Any guesser can drag it, and it moves live on the TV and every phone. Moving it unlocks everyone, so the card is only revealed once every guesser has locked in on the same spot.
+
+Within 3 of the target is a bullseye: it scores 3 and adds a bonus card. Within 8 scores 3, within 14 scores 2. After the last card the TV shows the team's total and its rating, from "Are you sure it's plugged in?" (0-3) up to "Insane / Head exploding" (25+). The clue giver can swap their card once per round, and the host or VIP can force a reveal or skip a turn if someone wanders off.
+
+In the lobby, anyone can add their own spectrums from their phone. They stay for the life of the room and come up 3x as often as the built-in ones. A room never repeats a spectrum, across games too, until the whole deck has been played.
 
 ## Crater Critters rules
 

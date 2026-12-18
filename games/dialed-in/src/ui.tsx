@@ -1,31 +1,45 @@
-import { useEffect, useState, type FormEvent } from "react";
-import type { GameScreenProps } from "@letsgame/core";
-import { Dial, PLAYER_COLORS } from "./Dial";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { GameScreenProps, LobbyPanelProps } from "@letsgame/core";
+import { Dial } from "./Dial";
 import "./dialed-in.css";
-import { BANDS, MAX_CLUE_LENGTH, type DialAction, type DialHostView, type DialPlayerView, type ScoreRow } from "./logic";
+import {
+  BANDS,
+  CUSTOM_WEIGHT,
+  MAX_CLUE_LENGTH,
+  MAX_SIDE_LENGTH,
+  RATINGS,
+  STARTING_CARDS,
+  type DialAction,
+  type DialHostView,
+  type DialLobbyAction,
+  type DialLobbyView,
+  type DialPlayerView,
+} from "./logic";
+
+const NEEDLE = "#ffffff";
+const NEEDLE_AGREED = "#7cf29c";
 
 /* ---------------------------------- TV ---------------------------------- */
 
-export function HostScreen({ view, room, sendAction }: GameScreenProps<DialHostView, DialAction>) {
-  const colorOf = (playerId: string) => PLAYER_COLORS[Math.max(0, room.players.findIndex((p) => p.id === playerId)) % PLAYER_COLORS.length]!;
-
-  if (view.phase === "final") return <FinalScores scores={view.scores} big />;
+export function HostScreen({ view, sendAction }: GameScreenProps<DialHostView, DialAction>) {
+  if (view.phase === "final") return <Final score={view.score} rating={view.rating} bullseyes={view.bullseyes} big />;
 
   const lockedCount = view.guessers.filter((g) => g.locked).length;
-  const needles =
-    view.phase === "reveal"
-      ? view.guessers.filter((g) => g.value !== null).map((g) => ({ value: g.value!, color: colorOf(g.playerId), label: g.name }))
-      : [];
+  const allLocked = lockedCount > 0 && lockedCount === view.guessers.length;
+  const showNeedle = view.phase === "guess" || view.phase === "reveal";
 
   return (
     <div className="di-host">
-      <div className="di-round">
-        Round {view.round} of {view.totalRounds}
-      </div>
+      <Header round={view.round} totalRounds={view.totalRounds} score={view.score} />
 
       <div className="di-host-stage">
         <div className="di-host-dial">
-          <Dial left={view.spectrum.left} right={view.spectrum.right} target={view.target} needles={needles} />
+          <Dial
+            left={view.spectrum.left}
+            right={view.spectrum.right}
+            target={view.target}
+            needles={showNeedle ? [{ value: view.needle, color: allLocked ? NEEDLE_AGREED : NEEDLE }] : []}
+          />
           <div className="di-clue">
             {view.phase === "clue" ? (
               <span className="muted">
@@ -44,8 +58,9 @@ export function HostScreen({ view, room, sendAction }: GameScreenProps<DialHostV
           {view.phase === "guess" && (
             <>
               <h2>
-                Locked in: {lockedCount}/{view.guessers.length}
+                Agreed: {lockedCount}/{view.guessers.length}
               </h2>
+              <p className="muted">Talk it out and move the needle together. Moving it unlocks everyone.</p>
               <ul className="di-guessers">
                 {view.guessers.map((g) => (
                   <li key={g.playerId} className={g.locked ? "locked" : ""}>
@@ -54,11 +69,11 @@ export function HostScreen({ view, room, sendAction }: GameScreenProps<DialHostV
                 ))}
               </ul>
               <div className="row">
-                <button className="primary" disabled={lockedCount === 0} onClick={() => sendAction({ type: "reveal" })}>
+                <button className="primary" onClick={() => sendAction({ type: "reveal" })}>
                   Reveal now
                 </button>
                 <button className="ghost" onClick={() => sendAction({ type: "skip" })}>
-                  Skip round
+                  Skip card
                 </button>
               </div>
             </>
@@ -73,24 +88,9 @@ export function HostScreen({ view, room, sendAction }: GameScreenProps<DialHostV
           )}
           {view.phase === "reveal" && (
             <>
-              <h2>This round</h2>
-              <ul className="di-results">
-                {[...view.guessers]
-                  .sort((a, b) => (b.points ?? -1) - (a.points ?? -1))
-                  .map((g) => (
-                    <li key={g.playerId}>
-                      <span style={{ color: colorOf(g.playerId) }}>{g.name}</span>
-                      <b>{g.points === null ? "no guess" : `+${g.points}`}</b>
-                    </li>
-                  ))}
-                <li className="giver">
-                  <span>{view.clueGiver.name} (clue)</span>
-                  <b>+{view.clueGiverPoints}</b>
-                </li>
-              </ul>
-              <ScoreList scores={view.scores} />
+              <RoundResult points={view.roundPoints ?? 0} bullseye={view.bullseye} big />
               <button className="primary big" onClick={() => sendAction({ type: "next" })}>
-                {view.round >= view.totalRounds ? "Final scores" : "Next round"}
+                {view.round >= view.totalRounds ? "See your rating" : "Next card"}
               </button>
             </>
           )}
@@ -100,15 +100,36 @@ export function HostScreen({ view, room, sendAction }: GameScreenProps<DialHostV
   );
 }
 
+function Header({ round, totalRounds, score }: { round: number; totalRounds: number; score: number }) {
+  return (
+    <div className="di-round">
+      <span>
+        Card {round} of {totalRounds}
+        {totalRounds > STARTING_CARDS && <span className="di-bonus"> (+{totalRounds - STARTING_CARDS} bonus)</span>}
+      </span>
+      <span>Team score: {score}</span>
+    </div>
+  );
+}
+
 function HowToPlay() {
   return (
     <div className="di-how">
       <h2>How to play</h2>
-      <p>The clue giver sees a secret spot on the dial and gives a one-line clue.</p>
-      <p>Everyone else turns the dial on their phone to where they think it is.</p>
+      <p>You're all one team. The clue giver sees a secret spot on the dial and gives a one-line clue.</p>
+      <p>Everyone else shares one needle. Anyone can move it, and everyone has to lock in on the same spot.</p>
       <p>
-        Points: {BANDS.map((b) => `${b.points} if within ${b.within}`).join(", ")}. The clue giver gets the average.
+        Points: {BANDS.map((b) => `${b.points} if within ${b.within}`).join(", ")}. A bullseye (★) also adds a bonus card. You start with {STARTING_CARDS} cards.
       </p>
+    </div>
+  );
+}
+
+function RoundResult({ points, bullseye, big }: { points: number; bullseye: boolean; big?: boolean }) {
+  return (
+    <div className={`di-result ${big ? "big" : ""}`}>
+      <div className="di-result-points">{points > 0 ? `+${points}` : "No points"}</div>
+      {bullseye && <div className="di-result-bonus">Bullseye! Bonus card added</div>}
     </div>
   );
 }
@@ -116,33 +137,51 @@ function HowToPlay() {
 /* --------------------------------- Phone -------------------------------- */
 
 export function PlayerScreen({ view, sendAction }: GameScreenProps<DialPlayerView, DialAction>) {
-  if (view.phase === "final") return <FinalScores scores={view.scores} />;
+  if (view.phase === "final") return <Final score={view.score} rating={view.rating} />;
 
   if (view.role === "clueGiver") return <ClueGiver view={view} sendAction={sendAction} />;
 
   if (view.phase === "clue") {
     return (
       <div className="di-phone">
+        <PhoneHeader view={view} />
         <p className="lead">{view.clueGiverName} is giving the clue.</p>
         <Dial left={view.spectrum.left} right={view.spectrum.right} />
-        <p className="muted">Get ready to guess...</p>
+        <p className="muted">Get ready to guess together...</p>
       </div>
     );
   }
 
-  if (view.phase === "guess") return <Guesser view={view} sendAction={sendAction} />;
+  if (view.phase === "guess") {
+    if (view.role === "spectator") {
+      return (
+        <div className="di-phone">
+          <PhoneHeader view={view} />
+          <p className="di-clue-text">"{view.clue}"</p>
+          <Dial left={view.spectrum.left} right={view.spectrum.right} needles={[{ value: view.needle, color: NEEDLE }]} />
+        </div>
+      );
+    }
+    return <Guesser view={view} sendAction={sendAction} />;
+  }
 
   // Reveal
   return (
     <div className="di-phone">
-      <p className="lead">{view.myRoundPoints === null ? "No guess this round" : `You got +${view.myRoundPoints}`}</p>
-      <Dial
-        left={view.spectrum.left}
-        right={view.spectrum.right}
-        target={view.target}
-        needles={view.myGuess !== null ? [{ value: view.myGuess, color: "#ffffff" }] : []}
-      />
-      <p className="muted">Look at the TV for everyone's guesses.</p>
+      <PhoneHeader view={view} />
+      <RoundResult points={view.roundPoints ?? 0} bullseye={view.bullseye} />
+      <Dial left={view.spectrum.left} right={view.spectrum.right} target={view.target} needles={[{ value: view.needle, color: NEEDLE }]} />
+    </div>
+  );
+}
+
+function PhoneHeader({ view }: { view: DialPlayerView }) {
+  return (
+    <div className="di-phone-header">
+      <span>
+        Card {view.round}/{view.totalRounds}
+      </span>
+      <span>Team: {view.score}</span>
     </div>
   );
 }
@@ -153,11 +192,16 @@ function ClueGiver({ view, sendAction }: { view: DialPlayerView; sendAction(a: D
   if (view.phase !== "clue") {
     return (
       <div className="di-phone">
-        <p className="lead">{view.phase === "guess" ? "Everyone's guessing your clue" : `You got +${view.myRoundPoints ?? 0}`}</p>
-        <Dial left={view.spectrum.left} right={view.spectrum.right} target={view.target} />
+        <PhoneHeader view={view} />
+        {view.phase === "guess" ? (
+          <p className="lead">Your team is guessing. No hints!</p>
+        ) : (
+          <RoundResult points={view.roundPoints ?? 0} bullseye={view.bullseye} />
+        )}
+        <Dial left={view.spectrum.left} right={view.spectrum.right} target={view.target} needles={[{ value: view.needle, color: NEEDLE }]} />
         {view.phase === "guess" && (
           <p className="muted">
-            {view.lockedCount}/{view.guesserCount} locked in. No hints!
+            {view.lockedCount}/{view.guesserCount} agreed
           </p>
         )}
       </div>
@@ -171,6 +215,7 @@ function ClueGiver({ view, sendAction }: { view: DialPlayerView; sendAction(a: D
 
   return (
     <div className="di-phone">
+      <PhoneHeader view={view} />
       <p className="lead">You're the clue giver!</p>
       <p className="muted">Only you can see the target. Give a clue that lands on it.</p>
       <Dial left={view.spectrum.left} right={view.spectrum.right} target={view.target} />
@@ -194,43 +239,102 @@ function ClueGiver({ view, sendAction }: { view: DialPlayerView; sendAction(a: D
   );
 }
 
-function Guesser({ view, sendAction }: { view: DialPlayerView; sendAction(a: DialAction): void }) {
-  const locked = view.myGuess !== null;
-  const [value, setValue] = useState(view.myGuess ?? 50);
+/** How often a dragging phone sends the needle position. */
+const MOVE_INTERVAL_MS = 60;
+/** After a local drag, ignore server echoes for this long so the needle doesn't jump back. */
+const LOCAL_GRACE_MS = 400;
+
+/**
+ * The shared needle as seen from one phone: follows the server, except while
+ * this phone is dragging it, and sends throttled "move" actions.
+ */
+function useSharedNeedle(serverValue: number, sendAction: (a: DialAction) => void) {
+  const [value, setValue] = useState(serverValue);
+  const lastLocal = useRef(0);
+  const latest = useRef(serverValue);
+  const lastSent = useRef(serverValue);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    if (view.myGuess !== null) setValue(view.myGuess);
-  }, [view.myGuess]);
+    if (Date.now() - lastLocal.current > LOCAL_GRACE_MS) {
+      setValue(serverValue);
+      latest.current = serverValue;
+      lastSent.current = serverValue;
+    }
+  }, [serverValue]);
+
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+
+  const flush = useCallback(() => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    if (latest.current !== lastSent.current) {
+      lastSent.current = latest.current;
+      sendAction({ type: "move", value: latest.current });
+    }
+  }, [sendAction]);
+
+  const move = useCallback(
+    (v: number) => {
+      lastLocal.current = Date.now();
+      latest.current = v;
+      setValue(v);
+      if (timer.current) return;
+      flush();
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        flush();
+      }, MOVE_INTERVAL_MS);
+    },
+    [flush],
+  );
+
+  return { value, move, flush };
+}
+
+function Guesser({ view, sendAction }: { view: DialPlayerView; sendAction(a: DialAction): void }) {
+  const { value, move, flush } = useSharedNeedle(view.needle, sendAction);
+  const allLocked = view.lockedCount > 0 && view.lockedCount === view.guesserCount;
+
+  const lock = () => {
+    flush();
+    sendAction({ type: "lock", value });
+  };
 
   return (
     <div className="di-phone">
+      <PhoneHeader view={view} />
       <p className="muted">{view.clueGiverName}'s clue</p>
       <p className="di-clue-text">"{view.clue}"</p>
       <Dial
         left={view.spectrum.left}
         right={view.spectrum.right}
-        needles={[{ value, color: locked ? "#7cf29c" : "#ffffff" }]}
-        onChange={setValue}
-        disabled={locked}
+        needles={[{ value, color: view.iLocked || allLocked ? NEEDLE_AGREED : NEEDLE }]}
+        onChange={move}
       />
       <input
         type="range"
         min={0}
         max={100}
         value={value}
-        disabled={locked}
-        onChange={(e) => setValue(Number(e.target.value))}
+        onChange={(e) => move(Number(e.target.value))}
         className="di-range"
-        aria-label="Your guess"
+        aria-label="Team guess"
       />
-      {locked ? (
+      <p className="muted">
+        One needle for the whole team. Moving it unlocks everyone. {view.lockedCount}/{view.guesserCount} agreed.
+      </p>
+      {view.iLocked ? (
         <>
-          <p className="lead">Locked in! Waiting on others ({view.lockedCount}/{view.guesserCount})</p>
+          <p className="lead">Locked in! Waiting for the rest of the team.</p>
           <button className="ghost" onClick={() => sendAction({ type: "unlock" })}>
-            Change my guess
+            Unlock
           </button>
         </>
       ) : (
-        <button className="primary big" onClick={() => sendAction({ type: "lock", value })}>
+        <button className="primary big" onClick={lock}>
           Lock it in
         </button>
       )}
@@ -238,29 +342,90 @@ function Guesser({ view, sendAction }: { view: DialPlayerView; sendAction(a: Dia
   );
 }
 
-/* -------------------------------- Shared -------------------------------- */
+/* -------------------------------- Lobby --------------------------------- */
 
-function ScoreList({ scores }: { scores: ScoreRow[] }) {
+export function LobbyPanel({ view, room, sendAction }: LobbyPanelProps<DialLobbyView, DialLobbyAction>) {
+  const isTv = room.you.role === "host";
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
+  const total = view.builtInCount + view.custom.length;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!left.trim() || !right.trim()) return;
+    sendAction({ type: "addSpectrum", left: left.trim(), right: right.trim() });
+    setLeft("");
+    setRight("");
+  };
+
   return (
-    <ol className="di-scores">
-      {scores.map((s) => (
-        <li key={s.playerId}>
-          <span>{s.name}</span>
-          <b>{s.score}</b>
-        </li>
-      ))}
-    </ol>
+    <section className={`di-lobby ${isTv ? "tv" : ""}`}>
+      <h2>Custom spectrums ({view.custom.length})</h2>
+      <p className="muted small">
+        {isTv
+          ? `Add your own from your phone. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`
+          : `Add your own pair of opposites. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`}{" "}
+        {view.usedCount > 0 && `${view.usedCount} of ${total} played so far; no repeats until they've all come up.`}
+      </p>
+      {!isTv && (
+        <form className="di-lobby-form" onSubmit={submit}>
+          <input value={left} onChange={(e) => setLeft(e.target.value.slice(0, MAX_SIDE_LENGTH))} placeholder="Left (e.g. Cold)" autoComplete="off" />
+          <input value={right} onChange={(e) => setRight(e.target.value.slice(0, MAX_SIDE_LENGTH))} placeholder="Right (e.g. Hot)" autoComplete="off" />
+          <button className="primary" disabled={!left.trim() || !right.trim()}>
+            Add
+          </button>
+        </form>
+      )}
+      {view.custom.length > 0 && (
+        <ul className="di-custom-list">
+          {view.custom.map((c) => (
+            <li key={c.id}>
+              <span>
+                <b>{c.left}</b> ↔ <b>{c.right}</b> <small className="muted">by {c.byName}</small>
+              </span>
+              {c.canRemove && (
+                <button className="icon" title="Remove" onClick={() => sendAction({ type: "removeSpectrum", id: c.id })}>
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
-function FinalScores({ scores, big }: { scores: ScoreRow[]; big?: boolean }) {
-  const winner = scores[0];
+/* -------------------------------- Shared -------------------------------- */
+
+function Final({ score, rating, bullseyes, big }: { score: number; rating: string | null; bullseyes?: number; big?: boolean }) {
   return (
     <div className={`di-final ${big ? "big" : ""}`}>
-      <p className="muted">Game over</p>
-      {winner && <h1>{winner.name} wins!</h1>}
-      <ScoreList scores={scores} />
-      <p className="muted small">The host or VIP can restart or head back to the lobby.</p>
+      <div className="di-final-main">
+        <p className="muted">Game over</p>
+        <div className="di-final-score">{score}</div>
+        <h1>{rating}</h1>
+        {bullseyes !== undefined && bullseyes > 0 && (
+          <p className="muted">
+            {bullseyes} bullseye{bullseyes === 1 ? "" : "s"} earned {bullseyes} bonus card{bullseyes === 1 ? "" : "s"}
+          </p>
+        )}
+        <p className="muted small">The host or VIP can restart or head back to the lobby.</p>
+      </div>
+      {big && (
+        <ol className="di-ratings">
+          {RATINGS.map((r, i) => {
+            const next = RATINGS[i + 1];
+            const range = next ? `${r.min}–${next.min - 1}` : `${r.min}+`;
+            return (
+              <li key={r.min} className={r.title === rating ? "current" : ""}>
+                <span>{range}</span>
+                <span>{r.title}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }
