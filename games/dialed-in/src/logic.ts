@@ -1,5 +1,5 @@
 import { GameError, defineGame, type Actor, type GameContext, type Player, type Viewer } from "@letsgame/core";
-import { SPECTRUMS, type Spectrum } from "./prompts.js";
+import { DECKS, deckById, type Spectrum } from "./prompts.js";
 
 /**
  * Dialed In: a cooperative spectrum guessing game.
@@ -14,7 +14,9 @@ import { SPECTRUMS, type Spectrum } from "./prompts.js";
  * The game starts with 7 cards. A bullseye scores 3 and adds a bonus card.
  * At the end the team's total is given a rating.
  *
- * In the lobby, players can add their own spectrums. They are kept for the
+ * Before starting, the host or VIP picks a deck of spectrums for the room.
+ * In the lobby, players can add their own spectrums, which join whichever
+ * deck is picked. They are kept for the
  * rest of the room's life and come up more often than the built-in ones. No
  * spectrum repeats within a room until every one has been played.
  */
@@ -88,16 +90,28 @@ export interface CustomSpectrum extends Spectrum {
 
 /** Kept in ctx.roomData, so it outlives a single game. */
 interface DialRoomData {
+  /** The deck this room plays with. Defaults to DEFAULT_DECK_ID. */
+  deckId?: string;
   custom?: CustomSpectrum[];
   /** Keys of spectrums already played in this room. */
   used?: string[];
   nextId?: number;
 }
 
-export type DialLobbyAction = { type: "addSpectrum"; left: string; right: string } | { type: "removeSpectrum"; id: string };
+export type DialLobbyAction =
+  | { type: "addSpectrum"; left: string; right: string }
+  | { type: "removeSpectrum"; id: string }
+  | { type: "selectDeck"; deckId: string };
 
 export interface DialLobbyView {
   custom: { id: string; left: string; right: string; byName: string; canRemove: boolean }[];
+  /** Every deck the room can pick from. */
+  decks: { id: string; name: string; count: number }[];
+  /** The room's current deck. */
+  deckId: string;
+  /** Whether this viewer may change the deck (the TV or the VIP). */
+  canPickDeck: boolean;
+  /** Spectrums in the current deck, not counting custom ones. */
   builtInCount: number;
   /** How many of the whole pool have been played since the last reshuffle. */
   usedCount: number;
@@ -186,7 +200,7 @@ function pickSpectrum(ctx: GameContext): Spectrum {
   const data = roomData(ctx);
   data.used ??= [];
   const pool: { spectrum: Spectrum; weight: number }[] = [
-    ...SPECTRUMS.map((spectrum) => ({ spectrum, weight: 1 })),
+    ...deckById(data.deckId).spectrums.map((spectrum) => ({ spectrum, weight: 1 })),
     ...(data.custom ?? []).map(({ left, right }) => ({ spectrum: { left, right }, weight: CUSTOM_WEIGHT })),
   ];
   let unused = pool.filter((p) => !data.used!.includes(keyOf(p.spectrum)));
@@ -312,7 +326,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
       totalRounds: STARTING_CARDS,
       order,
       clueGiverId: order[0]!,
-      spectrum: SPECTRUMS[0]!,
+      spectrum: { left: "", right: "" },
       target: 50,
       clue: null,
       rerollsLeft: REROLLS_PER_ROUND,
@@ -459,7 +473,7 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
         if (data.custom.length >= MAX_CUSTOM_SPECTRUMS) throw new GameError("That's plenty of custom spectrums!");
         const spectrum = { left, right };
         const key = keyOf(spectrum);
-        if (SPECTRUMS.some((s) => keyOf(s) === key) || data.custom.some((s) => keyOf(s) === key)) {
+        if (deckById(data.deckId).spectrums.some((s) => keyOf(s) === key) || data.custom.some((s) => keyOf(s) === key)) {
           throw new GameError("That one's already in the deck");
         }
         data.nextId = (data.nextId ?? 0) + 1;
@@ -474,6 +488,12 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
         data.custom = data.custom.filter((s) => s !== target);
         return;
       }
+      case "selectDeck": {
+        requireController(actor);
+        if (!DECKS.some((d) => d.id === action.deckId)) throw new GameError("Unknown deck");
+        data.deckId = action.deckId;
+        return;
+      }
       default:
         throw new GameError("Unknown action");
     }
@@ -482,7 +502,8 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
   lobbyView(ctx, viewer: Viewer): DialLobbyView {
     const data = roomData(ctx);
     const canRemoveAll = viewer.role === "host" || viewer.isVip;
-    const poolKeys = new Set([...SPECTRUMS, ...(data.custom ?? [])].map(keyOf));
+    const deck = deckById(data.deckId);
+    const poolKeys = new Set([...deck.spectrums, ...(data.custom ?? [])].map(keyOf));
     return {
       custom: (data.custom ?? []).map((s) => ({
         id: s.id,
@@ -491,7 +512,10 @@ export default defineGame<DialState, DialAction, DialHostView, DialPlayerView>({
         byName: s.byName,
         canRemove: canRemoveAll || (viewer.role === "player" && viewer.playerId === s.byId),
       })),
-      builtInCount: SPECTRUMS.length,
+      decks: DECKS.map((d) => ({ id: d.id, name: d.name, count: d.spectrums.length })),
+      deckId: deck.id,
+      canPickDeck: viewer.role === "host" || viewer.isVip,
+      builtInCount: deck.spectrums.length,
       usedCount: (data.used ?? []).filter((k) => poolKeys.has(k)).length,
     };
   },

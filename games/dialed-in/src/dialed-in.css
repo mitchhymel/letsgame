@@ -50,3 +50,5 @@
 .di-custom-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; background: var(--panel-2); padding: 0.35em 0.7em; border-radius: 0.6rem; }
 .di-lobby.tv { margin-top: 1.2rem; text-align: center; }
 .di-lobby.tv .di-custom-list { max-height: 7rem; flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.di-decks { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.di-lobby.tv .di-decks { justify-content: center; }

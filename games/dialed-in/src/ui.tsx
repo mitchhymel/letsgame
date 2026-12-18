@@ -360,11 +360,31 @@ export function LobbyPanel({ view, room, sendAction }: LobbyPanelProps<DialLobby
 
   return (
     <section className={`di-lobby ${isTv ? "tv" : ""}`}>
+      <h2>Deck</h2>
+      {view.canPickDeck ? (
+        <div className="di-decks" role="radiogroup" aria-label="Deck">
+          {view.decks.map((d) => (
+            <button
+              key={d.id}
+              role="radio"
+              aria-checked={d.id === view.deckId}
+              className={d.id === view.deckId ? "primary small" : "ghost small"}
+              onClick={() => d.id !== view.deckId && sendAction({ type: "selectDeck", deckId: d.id })}
+            >
+              {d.name} ({d.count})
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p>
+          <b>{view.decks.find((d) => d.id === view.deckId)?.name}</b> <span className="muted small">({view.builtInCount} spectrums, picked by the host or VIP)</span>
+        </p>
+      )}
       <h2>Custom spectrums ({view.custom.length})</h2>
       <p className="muted small">
         {isTv
-          ? `Add your own from your phone. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`
-          : `Add your own pair of opposites. They stay for this room and come up ${CUSTOM_WEIGHT}x as often.`}{" "}
+          ? `Add your own from your phone. They join the deck for this room and come up ${CUSTOM_WEIGHT}x as often.`
+          : `Add your own pair of opposites. They join the deck for this room and come up ${CUSTOM_WEIGHT}x as often.`}{" "}
         {view.usedCount > 0 && `${view.usedCount} of ${total} played so far; no repeats until they've all come up.`}
       </p>
       {!isTv && (
